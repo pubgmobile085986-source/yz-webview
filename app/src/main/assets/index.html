@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="tk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>kerim AI</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #131a26;
+      --card: #1a2436;
+      --accent: #38bdf8;
+      --text: #e5edf7;
+      --muted: #8ea0b8;
+      --user: #1d4ed8;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      display: flex; flex-direction: column; height: 100vh;
+    }
+    header {
+      padding: 12px 16px; background: var(--panel);
+      border-bottom: 1px solid #223047;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .brand { font-weight: 700; font-size: 16px; }
+    .sub { font-size: 11px; color: var(--muted); }
+    .badge {
+      font-size: 11px; padding: 4px 8px; border-radius: 999px;
+      background: #172a3a; color: var(--accent); border: 1px solid #274863;
+    }
+    .chips {
+      display: flex; gap: 8px; padding: 10px 12px; overflow-x: auto;
+      background: var(--bg); border-bottom: 1px solid #1b2536;
+    }
+    .chip {
+      background: var(--card); color: var(--text); border: 1px solid #2a3a54;
+      border-radius: 10px; padding: 8px 12px; font-size: 12px; white-space: nowrap;
+    }
+    #chat {
+      flex: 1; overflow-y: auto; padding: 14px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .msg {
+      max-width: 86%; padding: 10px 13px; border-radius: 14px;
+      line-height: 1.4; font-size: 14px; word-break: break-word;
+    }
+    .bot { background: var(--panel); align-self: flex-start; border: 1px solid #223047; }
+    .user { background: var(--user); align-self: flex-end; color: #fff; }
+    .speak-btn {
+      margin-top: 6px; background: transparent; color: var(--accent);
+      border: 1px solid #2b4d69; border-radius: 8px; padding: 3px 8px; font-size: 11px;
+    }
+    #memoryBar {
+      display: none; padding: 10px 14px; background: #101722;
+      border-top: 1px solid #223047; font-size: 12px; max-height: 140px; overflow-y: auto;
+    }
+    form {
+      display: flex; gap: 8px; padding: 10px; background: var(--panel);
+      border-top: 1px solid #223047;
+    }
+    input {
+      flex: 1; background: var(--card); color: var(--text);
+      border: 1px solid #2d3e59; border-radius: 12px; padding: 11px 12px; font-size: 14px;
+    }
+    button.act {
+      background: var(--card); color: var(--text); border: 1px solid #2d3e59;
+      border-radius: 12px; padding: 0 12px; font-size: 13px;
+    }
+    button.send {
+      background: var(--accent); color: #05111a; font-weight: 700;
+      border: none; border-radius: 12px; padding: 0 14px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <div class="brand">kerim AI</div>
+      <div class="sub">KGM sutudio • kerim parahadow</div>
+    </div>
+    <div id="bridgeStatus" class="badge">Simülasyon</div>
+  </header>
+
+  <div class="chips">
+    <button class="chip" onclick="runCmd('feneri aç')">Fener Aç</button>
+    <button class="chip" onclick="runCmd('feneri kapat')">Fener Kapat</button>
+    <button class="chip" onclick="runCmd('en son videoyu aç')">Son Video</button>
+    <button class="chip" onclick="runCmd('saat kaç')">Saat</button>
+    <button class="chip" onclick="toggleMemory()">Hafıza</button>
+  </div>
+
+  <div id="chat"></div>
+  <div id="memoryBar"></div>
+
+  <form onsubmit="onSubmit(event)">
+    <input id="inp" placeholder="Komut ýa-da öğren:X=Y ýazyň..." autocomplete="off" />
+    <button type="button" class="act" onclick="startVoice()">Mik</button>
+    <button type="submit" class="send">Ugrat</button>
+  </form>
+
+  <script>
+    const MEM_KEY = "kerim_ai_memory_v1";
+    let torchOn = false;
+    let memory = JSON.parse(localStorage.getItem(MEM_KEY) || "{}");
+
+    function hasBridge() {
+      return typeof window.AndroidBridge !== "undefined";
+    }
+
+    function norm(s) {
+      return (s || "")
+        .toLowerCase()
+        .replace(/[äöü]/g, c => ({ ä: "e", ö: "o", ü: "u" }[c]))
+        .replace(/[şç]/g, c => ({ ş: "s", ç: "c" }[c]))
+        .replace(/[ýž]/g, c => ({ ý: "y", ž: "z" }[c]))
+        .replace(/[^\p{L}\p{N}\s:=]/gu, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function ttsNorm(s) {
+      return (s || "")
+        .replace(/ä/g, "e").replace(/Ä/g, "E")
+        .replace(/ý/g, "y").replace(/Ý/g, "Y")
+        .replace(/ž/g, "j").replace(/Ž/g, "J")
+        .replace(/ň/g, "n").replace(/Ň/g, "N");
+    }
+
+    function speak(text) {
+      if (!("speechSynthesis" in window)) return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(ttsNorm(text));
+      u.lang = "tr-TR";
+      u.rate = 0.9;
+      const voices = window.speechSynthesis.getVoices();
+      const tr = voices.find(v => (v.lang || "").toLowerCase().startsWith("tr"));
+      if (tr) u.voice = tr;
+      window.speechSynthesis.speak(u);
+    }
+
+    function addMsg(text, who = "bot") {
+      const chat = document.getElementById("chat");
+      const div = document.createElement("div");
+      div.className = "msg " + who;
+      div.textContent = text;
+      if (who === "bot") {
+        const b = document.createElement("button");
+        b.className = "speak-btn";
+        b.textContent = "Okamak";
+        b.onclick = () => speak(text);
+        div.appendChild(document.createElement("br"));
+        div.appendChild(b);
+      }
+      chat.appendChild(div);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    function renderMemory() {
+      const bar = document.getElementById("memoryBar");
+      const entries = Object.entries(memory);
+      bar.innerHTML = entries.length
+        ? entries.map(([k, v]) => `<div><b>${k}</b> = ${v}</div>`).join("")
+        : "Ýatda hiç zat ýok. Mysal: öğren:ejem=Selbi";
+    }
+
+    function toggleMemory() {
+      const bar = document.getElementById("memoryBar");
+      renderMemory();
+      bar.style.display = bar.style.display === "block" ? "none" : "block";
+    }
+
+    function runCmd(raw) {
+      const text = (raw || "").trim();
+      if (!text) return;
+      addMsg(text, "user");
+
+      const learnMatch = text.match(/^öğren\s*:\s*([^=]+)=(.+)$/i);
+      if (learnMatch) {
+        const k = norm(learnMatch[1]);
+        const v = learnMatch[2].trim();
+        memory[k] = v;
+        localStorage.setItem(MEM_KEY, JSON.stringify(memory));
+        const reply = `Ýatda sakladym: ${learnMatch[1].trim()} = ${v}`;
+        addMsg(reply, "bot");
+        speak(reply);
+        return;
+      }
+
+      const n = norm(text);
+
+      if (n.includes("fener") && (n.includes("ac") || n.includes("yak"))) {
+        torchOn = true;
+        const reply = hasBridge()
+          ? (window.AndroidBridge.setFlashlight(true), "Çyra ýakyldy.")
+          : "Simulýasiýa: çyra ýakylmaly (AndroidBridge gerek).";
+        addMsg(reply, "bot"); speak(reply); return;
+      }
+
+      if (n.includes("fener") && (n.includes("kapat") || n.includes("sondur") || n.includes("öcur"))) {
+        torchOn = false;
+        const reply = hasBridge()
+          ? (window.AndroidBridge.setFlashlight(false), "Çyra öçürildi.")
+          : "Simulýasiýa: çyra öçürilmeli (AndroidBridge gerek).";
+        addMsg(reply, "bot"); speak(reply); return;
+      }
+
+      if (n.includes("son video") || n.includes("en son video") || n.includes("soňky wideo")) {
+        const reply = hasBridge()
+          ? (window.AndroidBridge.openLatestVideo(), "Iň soňky wideo açylýar.")
+          : "Simulýasiýa: iň soňky wideo açylmaly.";
+        addMsg(reply, "bot"); speak(reply); return;
+      }
+
+      const mediaMatch = n.match(/^(?:wideo|video|aydym|aýdym|sarki|şarkı)\s+(.+)$/);
+      if (mediaMatch) {
+        const q = mediaMatch[1].trim();
+        const reply = hasBridge()
+          ? (window.AndroidBridge.openMediaByName(q), `"${q}" gözlenýär we açylýar.`)
+          : `Simulýasiýa: "${q}" açylmaly.`;
+        addMsg(reply, "bot"); speak(reply); return;
+      }
+
+      const callMatch = n.match(/^(?:ara|jaň et|jan et)\s+(.+)$/);
+      if (callMatch) {
+        let target = callMatch[1].trim();
+        if (memory[target]) target = memory[target];
+        const reply = hasBridge()
+          ? (window.AndroidBridge.callContact(target), `${target} jaň edilýär.`)
+          : `Simulýasiýa: ${target} aranmaly.`;
+        addMsg(reply, "bot"); speak(reply); return;
+      }
+
+      const appMatch = n.match(/^(?:ac|aç)\s+(.+)$/);
+      if (appMatch) {
+        const appName = appMatch[1].trim();
+        const reply = hasBridge()
+          ? (window.AndroidBridge.openApp(appName), `${appName} açylýar.`)
+          : `Simulýasiýa: ${appName} açylmaly.`;
+        addMsg(reply, "bot"); speak(reply); return;
+      }
+
+      if (n.includes("saat") || n.includes("wagt")) {
+        const now = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        const reply = `Sagat ${now}.`;
+        addMsg(reply, "bot"); speak(reply); return;
+      }
+
+      if (memory[n]) {
+        addMsg(memory[n], "bot"); speak(memory[n]); return;
+      }
+
+      const fallback = "Bu buýrugy doly düşünmedim. öğren:X=Y bilen öwredip bilersiňiz.";
+      addMsg(fallback, "bot");
+      speak(fallback);
+    }
+
+    function onSubmit(e) {
+      e.preventDefault();
+      const inp = document.getElementById("inp");
+      const v = inp.value;
+      inp.value = "";
+      runCmd(v);
+    }
+
+    function startVoice() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        addMsg("Bu WebView-de ses tanama ýok; ýazyp ýa-da düwmeleri ulanyň.", "bot");
+        return;
+      }
+      const rec = new SR();
+      rec.lang = "tr-TR";
+      rec.onresult = (ev) => {
+        const transcript = ev.results[0][0].transcript;
+        runCmd(transcript);
+      };
+      rec.onerror = () => addMsg("Ses eşidilmedi.", "bot");
+      rec.start();
+    }
+
+    window.addEventListener("load", () => {
+      const badge = document.getElementById("bridgeStatus");
+      if (hasBridge()) {
+        badge.textContent = "Köprü Aktif";
+      }
+      const hello = "Salam, men kerim AI. Size nädip kömek edip bilerin?";
+      addMsg(hello, "bot");
+    });
+  </script>
+</body>
+</html>
