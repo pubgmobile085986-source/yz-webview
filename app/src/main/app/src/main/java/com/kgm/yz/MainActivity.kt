@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
             addJavascriptInterface(AndroidBridge(this@MainActivity), "AndroidBridge")
             loadUrl("file:///android_asset/index.html")
         }
+
         setContentView(webView)
     }
 
